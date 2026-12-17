@@ -14,11 +14,10 @@ from PySide6.QtWidgets import QApplication
 
 from dashboard import Dashboard, GOLD, MINT, MUTED, SpeedDialog
 
-DEVICE_NAME = "FS-123456"
 # Defaults; the Settings dialog overrides them and remembers the choice.
 SLOW_KMH = 3.0  # a thread is finished or waiting on you
 FAST_KMH = 4.2  # every thread is running
-MIN_KMH, MAX_KMH = 1.0, 6.0  # what FS-123456 reports it accepts
+MIN_KMH, MAX_KMH = 1.0, 6.0  # what the treadmill this was built on reports it accepts
 # Calibration: some FitShow units take speed in mph whatever the display says.
 # If the belt runs ~1.6x too fast, set this to 1 / 1.60934.
 SPEED_SCALE = 1.0
@@ -67,14 +66,20 @@ def speed_command(kmh, incline):
 
 class Window(Dashboard):
     def __init__(self):
-        super().__init__(DEVICE_NAME)
+        self.store = QSettings("tr3admill", "tr3admill")
+        self.device = str(self.store.value("device", ""))  # empty until picked in Settings
+        self.seen = set()  # names the bridge heard advertising, offered in Settings
+        super().__init__(self.device)
         self.button.clicked.connect(self.clicked)
         self.settings.clicked.connect(self.open_settings)
-        self.store = QSettings("tr3admill", "tr3admill")
         # Clamped on load: a hand-edited file must not send the belt an out-of-range speed.
         self.slow, self.fast = sorted(min(max(float(self.store.value(key, default)), MIN_KMH), MAX_KMH)
                                       for key, default in (("slow", SLOW_KMH), ("fast", FAST_KMH)))
         self.dialog = None
+        self.scanner = QProcess(self)  # a second bridge that only lists devices, for Settings
+        self.scanner.setWorkingDirectory("/mnt/c")
+        self.scanner.readyReadStandardOutput.connect(self.scan_output)
+        self.scanner.finished.connect(lambda: self.dialog and self.dialog.scan_done())
         self.speed = None
         self.state = None  # treadmill status code, None until it answers
         self.incline = 0
@@ -85,17 +90,14 @@ class Window(Dashboard):
         self.connect_services()
 
     def connect_services(self):
-        bridge_cs = subprocess.run(["wslpath", "-w", str(HERE / "bridge.cs")],
-                                   capture_output=True, text=True, check=True).stdout.strip()
-        script = BRIDGE_PS % (bridge_cs, DEVICE_NAME)
-        # -MTA: in PowerShell's default single-threaded mode the Bluetooth calls never return.
-        self.bridge_args = ["-NoProfile", "-MTA", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode()]
+        self.bridge_cs = subprocess.run(["wslpath", "-w", str(HERE / "bridge.cs")],
+                                        capture_output=True, text=True, check=True).stdout.strip()
         self.bridge = QProcess(self)
         self.bridge.setWorkingDirectory("/mnt/c")  # a WSL cwd makes Windows programs complain
         self.bridge.readyReadStandardOutput.connect(self.bridge_output)
         self.bridge.finished.connect(self.bridge_gone)
         self.poll = QTimer(self, interval=500, timeout=self.tick)
-        self.bridge.start(POWERSHELL, self.bridge_args)
+        self.start_bridge()
 
         self.t3_proc = QProcess(self)
         self.t3_proc.finished.connect(self.t3_done)
@@ -105,11 +107,41 @@ class Window(Dashboard):
         self.refresh()
 
     # --- Bluetooth -------------------------------------------------------
+    def bridge_args(self, name):
+        # Names come off the air: double the quotes so one cannot end the PowerShell string.
+        script = BRIDGE_PS % (self.bridge_cs, name.replace("'", "''"))
+        # -MTA: in PowerShell's default single-threaded mode the Bluetooth calls never return.
+        return ["-NoProfile", "-MTA", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode()]
+
+    def start_bridge(self):
+        if not self.device:
+            self.show_status("Choose your treadmill in Settings", GOLD)
+            return
+        if self.bridge.state() == QProcess.ProcessState.NotRunning:  # else bridge_gone restarts it
+            self.bridge.start(POWERSHELL, self.bridge_args(self.device))
+
+    def scan_devices(self):
+        self.scanner.start(POWERSHELL, self.bridge_args(""))  # no name: the bridge only lists
+
+    def scan_output(self):
+        while self.scanner.canReadLine():
+            kind, _, rest = self.scanner.readLine().data().decode(errors="replace").strip().partition(" ")
+            if kind == "seen":
+                self.saw(rest)
+
+    def saw(self, line):  # "<name> (<signal> dBm, <type>)"
+        name = line.rpartition(" (")[0]
+        self.seen.add(name)
+        if self.dialog:
+            self.dialog.add_device(name)
+
     def bridge_output(self):
         while self.bridge.canReadLine():
             kind, _, rest = self.bridge.readLine().data().decode(errors="replace").strip().partition(" ")
             if kind == "rx":
                 self.received(bytes.fromhex(rest))
+            elif kind == "seen":
+                self.saw(rest)
             elif kind == "state":
                 message = {
                     "scanning": "Searching for treadmill…",
@@ -131,7 +163,7 @@ class Window(Dashboard):
         self.state = None
         self.queue.clear()
         self.refresh()
-        QTimer.singleShot(3000, lambda: self.bridge.start(POWERSHELL, self.bridge_args))
+        QTimer.singleShot(3000, self.start_bridge)
 
     def tick(self):
         payload = bytes([STATUS])
@@ -183,12 +215,17 @@ class Window(Dashboard):
         if self.dialog:
             self.dialog.raise_()
             return
-        self.dialog = SpeedDialog(self, self.slow, self.fast, MIN_KMH, MAX_KMH)
-        self.dialog.accepted.connect(lambda: self.set_speeds(*self.dialog.speeds()))
+        # No switching under a moving belt: it would keep running with nothing able to stop it.
+        self.dialog = SpeedDialog(self, self.slow, self.fast, MIN_KMH, MAX_KMH, self.device, self.seen,
+                                  self.state not in (COUNTDOWN, RUNNING))
+        self.dialog.accepted.connect(lambda: (self.set_speeds(*self.dialog.speeds()),
+                                              self.set_device(self.dialog.device())))
+        self.dialog.scan.clicked.connect(self.scan_devices)
         self.dialog.finished.connect(self.close_settings)
         self.dialog.show()
 
     def close_settings(self):
+        self.scanner.kill()
         self.dialog.deleteLater()
         self.dialog = None
 
@@ -199,6 +236,18 @@ class Window(Dashboard):
         if self.target and self.state == RUNNING:
             self.send_speed(self.target)  # apply to the moving belt straight away
         self.refresh()
+
+    def set_device(self, name):
+        if name == self.device:
+            return
+        if self.state in (COUNTDOWN, RUNNING):  # the belt started while the dialog was open
+            self.show_status("Stop the belt before switching treadmill", GOLD)
+            return
+        self.device = name
+        self.store.setValue("device", name)
+        self.show_device(name)
+        self.bridge.kill()  # bridge_gone starts it again, looking for the new name
+        self.start_bridge()  # unless it was not running: no treadmill chosen yet, or between retries
 
     # --- T3 Code ---------------------------------------------------------
     def t3_poll(self):

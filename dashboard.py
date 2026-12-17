@@ -3,7 +3,7 @@ from math import cos, radians, sin
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
                                QLabel, QListWidget, QPushButton, QVBoxLayout, QWidget)
 
 MINT = "#60efc1"
@@ -14,7 +14,7 @@ INK = "#0e141e"
 
 class Dial(QWidget):
     """The arc is measured speed. The amber mark is the requested speed."""
-    maximum = 6.0  # FS-123456
+    maximum = 6.0
 
     def __init__(self):
         super().__init__()
@@ -97,20 +97,23 @@ def label(text="", style=""):
 
 
 class SpeedDialog(QDialog):
-    """Asks for the two speeds. Not modal, so Stop stays reachable while it is open."""
+    """Asks for the two speeds and the treadmill. Not modal, so Stop stays reachable while it is open."""
 
-    def __init__(self, parent, slow, fast, lowest, highest):
+    def __init__(self, parent, slow, fast, lowest, highest, device, seen, can_switch):
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.setStyleSheet("""
             QDialog { background: #0e141e; }
-            QDoubleSpinBox { background: #192331; border: 1px solid #293649; border-radius: 8px;
-                             padding: 6px 8px; min-width: 110px; }
-            QDoubleSpinBox:focus { border-color: #60efc1; }
+            QDoubleSpinBox, QComboBox { background: #192331; border: 1px solid #293649; border-radius: 8px;
+                                        padding: 6px 8px; min-width: 110px; }
+            QDoubleSpinBox:focus, QComboBox:focus { border-color: #60efc1; }
+            QComboBox:disabled { color: #61728a; }
+            QComboBox QAbstractItemView { background: #192331; selection-background-color: #293649; }
             QPushButton { font-size: 14px; border-radius: 10px; padding: 8px 18px; }
-            QPushButton[text="Cancel"] { background: transparent; color: #a3b2c6; border: 1px solid #293649; }
-            QPushButton[text="Cancel"]:hover { background: #192331; color: #f5f8ff; }
-            QPushButton[text="Cancel"]:focus { border-color: white; }
+            QPushButton[text="Cancel"], #scan { background: transparent; color: #a3b2c6; border: 1px solid #293649; }
+            QPushButton[text="Cancel"]:hover, #scan:hover { background: #192331; color: #f5f8ff; }
+            QPushButton[text="Cancel"]:focus, #scan:focus { border-color: white; }
+            #scan:disabled { color: #61728a; }
         """)
         form = QFormLayout(self)
         form.setContentsMargins(22, 20, 22, 20)
@@ -121,6 +124,22 @@ class SpeedDialog(QDialog):
             spin.setValue(value)
             return spin
 
+        # Editable: a treadmill that is not advertising right now can still be typed in.
+        self.name = QComboBox(editable=True, enabled=can_switch)
+        self.name.addItems(sorted((set(seen) | {device}) - {''}))
+        self.name.setCurrentText(device)
+        self.name.setAccessibleName("Treadmill")
+        self.scan = QPushButton("Scan", enabled=can_switch)
+        self.scan.setObjectName("scan")
+        self.scan.setAutoDefault(False)  # Enter in the name box saves, it does not scan
+        self.scan.clicked.connect(lambda: (self.scan.setEnabled(False), self.scan.setText("Scanning…")))
+        row = QHBoxLayout()
+        row.addWidget(self.name, 1)
+        row.addWidget(self.scan)
+        form.addRow("Treadmill", row)
+        if not can_switch:
+            form.addRow(label("Stop the belt to switch treadmill.", f"color: {MUTED}; font-size: 13px"))
+        self.original = device
         self.slow, self.fast = box(slow), box(fast)
         # The slow speed can never be set above the fast one.
         self.slow.setMaximum(self.fast.value())
@@ -137,6 +156,19 @@ class SpeedDialog(QDialog):
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
 
+    def add_device(self, name):
+        if self.name.findText(name) < 0:
+            typed = self.name.currentText()  # the first item added would replace it
+            self.name.addItem(name)
+            self.name.setCurrentText(typed)
+
+    def scan_done(self):
+        self.scan.setEnabled(True)
+        self.scan.setText("Scan")
+
+    def device(self):
+        return self.name.currentText().strip() or self.original
+
     def speeds(self):
         return round(self.slow.value(), 1), round(self.fast.value(), 1)
 
@@ -144,7 +176,6 @@ class SpeedDialog(QDialog):
 class Dashboard(QWidget):
     def __init__(self, device):
         super().__init__()
-        self.setWindowTitle(f"Tr3admill · {device}")
         self.setWindowIcon(icon("pace", MINT))
         self.setObjectName("dashboard")
         self.setStyleSheet("""
@@ -182,7 +213,9 @@ class Dashboard(QWidget):
         top.addWidget(logo)
         top.addWidget(label("Tr3admill", "font-size: 21px; font-weight: bold"))
         top.addStretch()
-        top.addWidget(label(device, f"color: {MUTED}; font-size: 13px"))
+        self.device_label = label("", f"color: {MUTED}; font-size: 13px")
+        top.addWidget(self.device_label)
+        self.show_device(device)
         self.settings = QPushButton("Settings")
         self.settings.setObjectName("settings")
         top.addWidget(self.settings)
@@ -226,6 +259,10 @@ class Dashboard(QWidget):
         box.addWidget(self.details)
         layout.addWidget(panel)
         self.show_status("Looking for treadmill…", MUTED)
+
+    def show_device(self, name):
+        self.setWindowTitle(f"Tr3admill · {name}" if name else "Tr3admill")
+        self.device_label.setText(name)
 
     def show_status(self, message, color=MUTED):
         if self.belt.toolTip() == message:

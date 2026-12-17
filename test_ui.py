@@ -96,3 +96,52 @@ class DashboardTests(unittest.TestCase):
         w.dialog.slow.setValue(1.0)
         w.dialog.reject()
         self.assertEqual(w.slow, 2.5)  # cancel changes nothing
+
+    def test_device(self):
+        w = self.window
+        self.assertEqual(w.device, "")  # nothing chosen on a first run
+        w.bridge = Mock()
+        w.bridge.state.return_value = t.QProcess.ProcessState.NotRunning
+        w.start_bridge()
+        w.bridge.start.assert_not_called()  # so nothing to connect to
+        self.assertEqual(w.belt.text(), "Choose your treadmill in Settings")
+        w.settings.click()
+        w.dialog.name.setEditText("FS-TYPED")
+        w.saw("FS-OTHER (-60 dBm, ConnectableUndirected)")  # first name into an empty list
+        self.assertEqual(w.dialog.name.currentText(), "FS-TYPED")  # does not replace what was typed
+        w.dialog.reject()
+        w.settings.click()
+        names = [w.dialog.name.itemText(i) for i in range(w.dialog.name.count())]
+        self.assertEqual(names, ["FS-OTHER"])
+        w.scanner, w.bridge_cs = Mock(), "bridge.cs"
+        w.scanner.canReadLine.side_effect = [True, True, False]
+        w.scanner.readLine().data.return_value = b"seen FS-THIRD (-70 dBm, ScanResponse)\n"
+        w.dialog.scan.click()
+        w.scanner.start.assert_called_once()
+        self.assertEqual((w.dialog.scan.isEnabled(), w.dialog.scan.text()), (False, "Scanning…"))
+        w.scan_output()  # found names join the open list, once each
+        self.assertEqual(w.dialog.name.itemText(1), "FS-THIRD")
+        self.assertEqual(w.dialog.name.count(), 2)
+        self.assertEqual(w.dialog.name.currentText(), "")  # the choice is left alone
+        w.dialog.scan_done()
+        self.assertTrue(w.dialog.scan.isEnabled())
+        w.dialog.name.setCurrentText("FS-OTHER")
+        w.dialog.accept()
+        self.assertEqual(w.device, "FS-OTHER")
+        self.assertEqual(w.device_label.text(), "FS-OTHER")
+        w.bridge.kill.assert_called_once()  # reconnects under the new name
+        w.bridge.start.assert_called_once()
+        with patch.object(t.Window, "connect_services"):
+            self.assertEqual(t.Window().device, "FS-OTHER")  # remembered
+
+        self.status(t.RUNNING, 30, 0)
+        w.settings.click()
+        self.assertFalse(w.dialog.name.isEnabled())  # not under a moving belt
+        w.dialog.reject()
+        w.set_device("FS-THIRD")  # nor if it started while the dialog was open
+        self.assertEqual(w.device, "FS-OTHER")
+        w.bridge_cs = "bridge.cs"
+        w.device = "a'); calc; ('b"
+        w.start_bridge()
+        script = t.base64.b64decode(w.bridge.start.call_args[0][1][-1]).decode("utf-16-le")
+        self.assertIn("@('a''); calc; (''b')", script)  # quotes in a name stay inside the string

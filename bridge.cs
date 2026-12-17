@@ -2,6 +2,7 @@
 // PowerShell that ships with Windows (compiled on the fly, nothing installed).
 // stdout: "state <text>", "seen <name>", "rx <hex>"    stdin: "tx <hex>"
 // Exits when the link drops or stdin closes; treadmill.py starts it again.
+// With an empty name it only scans: prints what it sees for a few seconds, then exits.
 // Kept to C# 5: that is all Windows PowerShell's compiler understands.
 using System;
 using System.Collections.Generic;
@@ -47,8 +48,9 @@ public static class Bridge
             if (local == name) { address = e.BluetoothAddress; addressType = e.BluetoothAddressType; found.Set(); }
         };
         watcher.Start();
-        var ok = found.Wait(20000);
+        var ok = found.Wait(name == "" ? 8000 : 20000);
         watcher.Stop();
+        if (name == "") return 0;
         if (!ok) { Console.WriteLine("state not found"); return 1; }
 
         Console.WriteLine("state connecting (" + addressType.ToString().ToLower() + " address)");

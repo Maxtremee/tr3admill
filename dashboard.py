@@ -1,4 +1,5 @@
-"""Presentation for the WSL treadmill controller. No hardware access."""
+"""Presentation for the treadmill controller. No hardware access."""
+import sys
 from math import cos, radians, sin
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
@@ -6,6 +7,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QPolygo
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
                                QLabel, QListWidget, QPushButton, QVBoxLayout, QWidget)
 
+FONT = "Helvetica Neue" if sys.platform == "darwin" else "Noto Sans"
 MINT = "#60efc1"
 GOLD = "#ffca78"
 MUTED = "#a3b2c6"
@@ -56,7 +58,7 @@ class Dial(QWidget):
             p.drawEllipse(point(self.target, 128), 9, 9)
 
         def caption(text, y, size, color, x=0):
-            font = QFont("Noto Sans")
+            font = QFont(FONT)
             font.setPixelSize(size)
             font.setWeight(QFont.Weight.Bold if size > 20 else QFont.Weight.DemiBold)
             p.setFont(font)
@@ -137,6 +139,11 @@ class SpeedDialog(QDialog):
         row.addWidget(self.name, 1)
         row.addWidget(self.scan)
         form.addRow("Treadmill", row)
+        self.scan_error = label("", f"color: {GOLD}; font-size: 13px")
+        self.scan_error.setWordWrap(True)
+        self.scan_error.hide()
+        self.scan.clicked.connect(self.scan_error.hide)
+        form.addRow(self.scan_error)
         if not can_switch:
             form.addRow(label("Stop the belt to switch treadmill.", f"color: {MUTED}; font-size: 13px"))
         self.original = device
@@ -179,7 +186,7 @@ class Dashboard(QWidget):
         self.setWindowIcon(icon("pace", MINT))
         self.setObjectName("dashboard")
         self.setStyleSheet("""
-            QWidget { color: #f5f8ff; font: 14px "Noto Sans"; }
+            QWidget { color: #f5f8ff; font: 14px "%s"; }
             #dashboard { background: #0e141e; }
             #threads { background: #192331; border-radius: 16px; }
             QListWidget { background: transparent; border: 0; color: #bac8db; }
@@ -201,7 +208,7 @@ class Dashboard(QWidget):
                         border: 1px solid #293649; border-radius: 8px; padding: 3px 10px; }
             #settings:hover { background: #192331; color: #f5f8ff; }
             #settings:focus { border-color: white; }
-        """)
+        """ % FONT)
         self.resize(396, 620)
         self.setMinimumWidth(360)
         layout = QVBoxLayout(self)

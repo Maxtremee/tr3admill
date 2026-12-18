@@ -1,6 +1,6 @@
-"""Tr3admill: treadmill pace follows T3 Code. Runs inside WSL: ./run.sh
+"""Tr3admill: treadmill pace follows T3 Code. Launch with ./run.sh
 
-Bluetooth goes through bridge.cs, run by Windows' own PowerShell (WSL has none).
+Bluetooth uses CoreBluetooth on macOS and Windows PowerShell under WSL.
 FitShow protocol after qdomyos-zwift's fitshowtreadmill.cpp.
 """
 import base64
@@ -77,7 +77,6 @@ class Window(Dashboard):
                                       for key, default in (("slow", SLOW_KMH), ("fast", FAST_KMH)))
         self.dialog = None
         self.scanner = QProcess(self)  # a second bridge that only lists devices, for Settings
-        self.scanner.setWorkingDirectory("/mnt/c")
         self.scanner.readyReadStandardOutput.connect(self.scan_output)
         self.scanner.finished.connect(lambda: self.dialog and self.dialog.scan_done())
         self.speed = None
@@ -90,10 +89,12 @@ class Window(Dashboard):
         self.connect_services()
 
     def connect_services(self):
-        self.bridge_cs = subprocess.run(["wslpath", "-w", str(HERE / "bridge.cs")],
-                                        capture_output=True, text=True, check=True).stdout.strip()
         self.bridge = QProcess(self)
-        self.bridge.setWorkingDirectory("/mnt/c")  # a WSL cwd makes Windows programs complain
+        if sys.platform != "darwin":
+            self.bridge_cs = subprocess.run(["wslpath", "-w", str(HERE / "bridge.cs")],
+                                            capture_output=True, text=True, check=True).stdout.strip()
+            for process in (self.scanner, self.bridge):
+                process.setWorkingDirectory("/mnt/c")
         self.bridge.readyReadStandardOutput.connect(self.bridge_output)
         self.bridge.finished.connect(self.bridge_gone)
         self.poll = QTimer(self, interval=500, timeout=self.tick)
@@ -107,27 +108,34 @@ class Window(Dashboard):
         self.refresh()
 
     # --- Bluetooth -------------------------------------------------------
-    def bridge_args(self, name):
+    def launch_bridge(self, process, name):
+        if sys.platform == "darwin":
+            process.start(sys.executable, ["-u", str(HERE / "bridge.py"), name])
+            return
         # Names come off the air: double the quotes so one cannot end the PowerShell string.
         script = BRIDGE_PS % (self.bridge_cs, name.replace("'", "''"))
         # -MTA: in PowerShell's default single-threaded mode the Bluetooth calls never return.
-        return ["-NoProfile", "-MTA", "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode()]
+        encoded = base64.b64encode(script.encode("utf-16-le")).decode()
+        process.start(POWERSHELL, ["-NoProfile", "-MTA", "-EncodedCommand", encoded])
 
     def start_bridge(self):
         if not self.device:
             self.show_status("Choose your treadmill in Settings", GOLD)
             return
         if self.bridge.state() == QProcess.ProcessState.NotRunning:  # else bridge_gone restarts it
-            self.bridge.start(POWERSHELL, self.bridge_args(self.device))
+            self.launch_bridge(self.bridge, self.device)
 
     def scan_devices(self):
-        self.scanner.start(POWERSHELL, self.bridge_args(""))  # no name: the bridge only lists
+        self.launch_bridge(self.scanner, "")  # no name: the bridge only lists
 
     def scan_output(self):
         while self.scanner.canReadLine():
             kind, _, rest = self.scanner.readLine().data().decode(errors="replace").strip().partition(" ")
             if kind == "seen":
                 self.saw(rest)
+            elif kind == "state" and rest.startswith("error ") and self.dialog:
+                self.dialog.scan_error.setText(rest[6:])
+                self.dialog.scan_error.show()
 
     def saw(self, line):  # "<name> (<signal> dBm, <type>)"
         name = line.rpartition(" (")[0]
@@ -252,7 +260,7 @@ class Window(Dashboard):
     # --- T3 Code ---------------------------------------------------------
     def t3_poll(self):
         if self.t3_proc.state() == QProcess.ProcessState.NotRunning:
-            self.t3_proc.start("/usr/bin/python3", [str(HERE / "t3status.py")])
+            self.t3_proc.start(sys.executable, [str(HERE / "t3status.py")])
 
     def t3_done(self):
         try:

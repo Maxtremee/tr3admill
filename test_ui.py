@@ -17,7 +17,10 @@ class DashboardTests(unittest.TestCase):
     def setUp(self):
         saved = tempfile.TemporaryDirectory()  # keep the real saved speeds out of the tests
         self.addCleanup(saved.cleanup)
-        t.QSettings.setPath(t.QSettings.Format.NativeFormat, t.QSettings.Scope.UserScope, saved.name)
+        settings = t.QSettings(os.path.join(saved.name, "test.ini"), t.QSettings.Format.IniFormat)
+        store = patch.object(t, "QSettings", return_value=settings)
+        store.start()
+        self.addCleanup(store.stop)
         with patch.object(t.Window, "connect_services"):
             self.window = t.Window()
         self.window.show()
@@ -142,6 +145,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(w.device, "FS-OTHER")
         w.bridge_cs = "bridge.cs"
         w.device = "a'); calc; ('b"
-        w.start_bridge()
+        with patch.object(t.sys, "platform", "darwin"):
+            w.start_bridge()
+            w.bridge.start.assert_called_with(t.sys.executable, ["-u", str(t.HERE / "bridge.py"), w.device])
+        with patch.object(t.sys, "platform", "linux"):
+            w.start_bridge()
         script = t.base64.b64decode(w.bridge.start.call_args[0][1][-1]).decode("utf-16-le")
         self.assertIn("@('a''); calc; (''b')", script)  # quotes in a name stay inside the string

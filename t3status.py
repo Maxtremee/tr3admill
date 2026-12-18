@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs inside WSL. Prints one JSON line: which speed T3 Code's threads call for.
+"""Prints one JSON line: which speed T3 Code's threads call for.
 
 target: "slow" if any watched thread is finished or waiting on you,
         "fast" otherwise: nothing needs you, whether threads are running or not.
@@ -26,8 +26,10 @@ def decide(threads):
 
 
 def fetch():
-    version = json.loads((T3_HOME / "runtime/service-state.json").read_text())["activeVersion"]
-    t3 = str(T3_HOME / "runtime/versions" / version / "t3")
+    t3 = T3_HOME / "bin/t3"  # desktop launcher
+    if not t3.is_file():
+        version = json.loads((T3_HOME / "runtime/service-state.json").read_text())["activeVersion"]
+        t3 = T3_HOME / "runtime/versions" / version / "t3"
     db = sqlite3.connect(f"file:{T3_HOME}/userdata/statev2.sqlite?mode=ro", uri=True)
     projects = [r[0] for r in db.execute(
         "select project_id from projection_projects where deleted_at is null and archived_at is null")]

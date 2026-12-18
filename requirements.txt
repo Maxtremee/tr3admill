@@ -1,1 +1,2 @@
 PySide6-Essentials>=6.12
+bleak>=1.0; sys_platform == "darwin"

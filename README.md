@@ -11,13 +11,12 @@ it slows down when a thread is finished or waiting for you, and speeds up when e
 
 ## Requirements
 
-- Windows with WSL2 and WSLg, and a Bluetooth adapter
-- A treadmill that speaks the FitShow Bluetooth protocol (names usually start with `FS-`)
-- T3 Code installed inside WSL
-- Python 3 in WSL
+- macOS with T3 Code installed, or Windows with WSL2, WSLg and T3 Code installed in WSL
+- Bluetooth and a treadmill that speaks the FitShow protocol (names usually start with `FS-`)
+- Python 3.10 or newer
 
-Nothing is installed on the Windows side: Bluetooth goes through `bridge.cs`, which is compiled and
-run on the fly by the PowerShell that ships with Windows.
+On macOS, open T3 Code once so it creates its CLI launcher in `~/.t3/bin`. The app uses Bleak
+with CoreBluetooth. On Windows, PowerShell compiles and runs `bridge.cs` on demand.
 
 ## Setup
 
@@ -26,6 +25,9 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ./run.sh
 ```
+
+On macOS, allow Bluetooth access when prompted. If scanning fails, check **System Settings →
+Privacy & Security → Bluetooth** for the app you launched the controller from.
 
 On the first run, open **Settings**, press **Scan** with the treadmill awake, and pick it from the
 list (or type its name). The choice is remembered. Close the treadmill's phone app first: the
@@ -50,12 +52,12 @@ a belt you have started.
   model, change `MIN_KMH` and `MAX_KMH` in `treadmill.py`.
 - Some FitShow units take speed in mph whatever the display says. If the belt runs about 1.6 times
   too fast, set `SPEED_SCALE` in `treadmill.py` as its comment describes.
-- Tested on one treadmill only.
+- Tested on one treadmill under WSL. The macOS backend still needs a physical treadmill test.
 
 ## Tests
 
 ```sh
-.venv/bin/python -m unittest test_ui
+.venv/bin/python -m unittest test_ui test_bridge
 .venv/bin/python treadmill.py --test
 python3 t3status.py --test
 ```

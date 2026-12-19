@@ -2,7 +2,7 @@ mod dashboard;
 mod dial;
 mod settings;
 use crate::{
-    bluetooth::{Event, Link},
+    bluetooth::{Event, Link, session::Session},
     controller::Controller,
     settings::{Settings, Store},
     t3,
@@ -19,11 +19,8 @@ pub struct Dashboard {
     store: Option<Store>,
     editor: Option<settings::Editor>,
     seen: BTreeSet<String>,
-    link: Option<Link>,
+    session: Session,
     scanner: Option<Link>,
-    reconnect: Instant,
-    poll: Option<Instant>,
-    last_packet: Instant,
     threads: mpsc::UnboundedReceiver<anyhow::Result<t3::Summary>>,
     headline: String,
     details: Vec<String>,
@@ -97,21 +94,9 @@ impl Dashboard {
                 vec![]
             },
             seen: BTreeSet::new(),
-            link: None,
+            session: Session::new(),
             scanner: None,
             editor: None,
-            reconnect: Instant::now(),
-            poll: None,
-            last_packet: Instant::now(),
-        }
-    }
-    fn reset(&mut self, delay: u64) {
-        self.link = None;
-        self.belt.disconnect();
-        self.poll = None;
-        self.reconnect = Instant::now() + Duration::from_secs(delay);
-        if self.belt.settings.device.is_empty() {
-            self.belt.status = "Choose your treadmill in Settings".into()
         }
     }
     fn pump(&mut self) -> bool {
@@ -146,11 +131,6 @@ impl Dashboard {
                 }
             }
         }
-        if self.link.is_none() && now >= self.reconnect && !self.belt.settings.device.is_empty() {
-            self.link = Some(Link::start(self.belt.settings.device.clone()));
-            self.belt.status = "Searching for treadmill…".into();
-            dirty = true
-        }
         while let Some(event) = self.scanner.as_mut().and_then(|l| l.events.try_recv().ok()) {
             dirty = true;
             match event {
@@ -167,59 +147,6 @@ impl Dashboard {
                 _ => {}
             }
         }
-        while let Some(event) = self.link.as_mut().and_then(|l| l.events.try_recv().ok()) {
-            dirty = true;
-            match event {
-                Event::Seen(name) => {
-                    self.seen.insert(name);
-                }
-                Event::Status(s) => {
-                    self.belt.status = match s.as_str() {
-                        "connected" => {
-                            self.poll = Some(now);
-                            self.last_packet = now;
-                            "Connected · Waiting for belt status…".into()
-                        }
-                        "scanning" => "Searching for treadmill…".into(),
-                        "not found" => {
-                            "Wake the treadmill and close the phone app. Retrying…".into()
-                        }
-                        "disconnected" => "Disconnected · Reconnecting…".into(),
-                        _ => s,
-                    }
-                }
-                Event::Packet(data) => {
-                    if crate::fitshow::decode(&data).is_some() {
-                        self.last_packet = now
-                    }
-                    self.belt.receive(&data)
-                }
-                Event::End(e) => {
-                    if !e.is_empty() {
-                        self.belt.status = format!("{e} · Retrying…")
-                    } else if self.poll.is_some() {
-                        self.belt.status = "Connection lost · Retrying…".into()
-                    }
-                    self.reset(3);
-                }
-            }
-        }
-        if self.poll.is_some_and(|t| t <= now) {
-            self.poll = Some(now + Duration::from_millis(500));
-            if now.duration_since(self.last_packet) > Duration::from_secs(20)
-                || self
-                    .link
-                    .as_ref()
-                    .unwrap()
-                    .commands
-                    .try_send(self.belt.tick())
-                    .is_err()
-            {
-                self.belt.status = "Connection lost · Retrying…".into();
-                self.reset(3);
-                dirty = true
-            }
-        }
-        dirty
+        self.session.pump(&mut self.belt, &mut self.seen, now) || dirty
     }
 }

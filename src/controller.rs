@@ -9,12 +9,13 @@ pub struct Controller {
     pub stats: String,
     pub status: String,
     pub fast: Option<bool>,
+    start_pending: bool,
     incline: u8,
     queue: VecDeque<(Vec<u8>, u8)>,
 }
 impl Controller {
     pub fn moving(&self) -> bool {
-        matches!(self.state, Some(2 | 3))
+        self.start_pending || matches!(self.state, Some(2 | 3))
     }
     pub fn enabled(&self) -> bool {
         !matches!(self.state, None | Some(5 | 6))
@@ -34,6 +35,7 @@ impl Controller {
             self.queue.clear();
             self.queue.push_back((STOP.into(), 0))
         } else if self.queue.is_empty() {
+            self.start_pending = true;
             self.queue.push_back((START.into(), 0))
         }
     }
@@ -91,6 +93,9 @@ impl Controller {
         }
         let state = p[1];
         let previous = self.state.replace(state);
+        if matches!(state, 2 | 3 | 5 | 6) || !self.queue.iter().any(|(cmd, _)| cmd == START) {
+            self.start_pending = false;
+        }
         self.status = match state {
             0 => "Ready",
             1 => "Ended",
@@ -101,9 +106,15 @@ impl Controller {
             6 => "Safety key removed",
             7 => "Learning",
             10 => "Paused",
-            _ => return self.status = format!("Status {state}"),
+            _ => "Unknown",
         }
         .into();
+        if self.status == "Unknown" {
+            self.status = format!("Status {state}");
+        }
+        if matches!(state, 2 | 3 | 5 | 6) {
+            self.queue.retain(|(cmd, _)| cmd != START);
+        }
         self.speed = match state {
             0 | 1 | 4 => Some(0.),
             3 if p.len() >= 4 => {
@@ -128,6 +139,54 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn start_locks_device_even_after_echo() {
+        let mut c = Controller::default();
+        c.receive(&frame(&[81, 0]));
+        c.action();
+        assert_eq!(c.tick(), frame(START));
+        c.receive(&frame(START));
+        let other = Settings {
+            device: "new".into(),
+            ..Default::default()
+        };
+        assert!(!c.configure(other.clone()));
+        c.action();
+        assert_eq!(c.tick(), frame(STOP));
+        c.receive(&frame(&[81, 4]));
+        assert!(c.configure(other));
+    }
+    #[test]
+    fn fault_and_countdown_cancel_start_retries() {
+        for state in [2, 3, 5, 6] {
+            let mut c = Controller::default();
+            c.receive(&frame(&[81, 0]));
+            c.action();
+            assert_eq!(c.tick(), frame(START));
+            c.receive(&frame(&[81, state, 30, 0]));
+            c.action();
+            if state < 5 {
+                assert_eq!(c.tick(), frame(STOP));
+            } else {
+                assert!(!c.enabled());
+                assert_eq!(c.tick(), frame(STATUS));
+            }
+        }
+    }
+    #[test]
+    fn changing_speed_while_running_preserves_incline_and_totals() {
+        let mut c = Controller::default();
+        c.set_target(true);
+        c.receive(&frame(&[81, 3, 42, 255, 0, 0, 0xe2, 4, 0x2c, 1]));
+        c.configure(Settings {
+            fast: 5.,
+            ..Default::default()
+        });
+        assert_eq!(c.tick(), frame(&[83, 2, 50, 255]));
+        c.receive(&frame(&[81, 4]));
+        assert_eq!(c.stats, "1.25 km  ·  30.0 kcal");
+        assert_eq!(c.tick(), frame(STATUS));
+    }
     #[test]
     fn simulated_session() {
         let mut c = Controller::default();

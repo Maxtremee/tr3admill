@@ -1,11 +1,12 @@
 use super::*;
 use gpui::component::{
     button::*,
-    input::{Input, InputState, NumberInput},
+    input::{Input, InputEvent, InputState, NumberInput},
     *,
 };
 pub(super) struct Editor {
     name: Entity<InputState>,
+    _bounds: Vec<Subscription>,
     slow: Entity<InputState>,
     fast: Entity<InputState>,
 }
@@ -17,19 +18,42 @@ impl Dashboard {
                 .default_value(s.device.clone())
                 .placeholder("Treadmill name")
         });
-        let mut speed = |v: f64| {
+        let mut speed = |v: f64, min: f64, max: f64| {
             cx.new(|cx| {
                 InputState::new(w, cx)
                     .default_value(format!("{v:.1}"))
-                    .min(1.)
-                    .max(6.)
+                    .min(min)
+                    .max(max)
                     .step(0.1)
             })
         };
+        let slow = speed(s.slow, 1., s.fast);
+        let fast = speed(s.fast, s.slow, 6.);
+        let mut bounds = Vec::new();
+        for (source, other, is_slow) in [(&slow, fast.clone(), true), (&fast, slow.clone(), false)]
+        {
+            bounds.push(
+                cx.subscribe_in(source, w, move |_, field, event: &InputEvent, w, cx| {
+                    if matches!(event, InputEvent::Change)
+                        && let Ok(n) = field.read(cx).value().parse::<f64>()
+                        && (1.0..=6.0).contains(&n)
+                    {
+                        other.update(cx, |input, cx| {
+                            if is_slow {
+                                input.set_min(Some(n), w, cx)
+                            } else {
+                                input.set_max(Some(n), w, cx)
+                            }
+                        });
+                    }
+                }),
+            );
+        }
         self.editor = Some(Editor {
             name,
-            slow: speed(s.slow),
-            fast: speed(s.fast),
+            slow,
+            fast,
+            _bounds: bounds,
         });
         cx.notify()
     }
@@ -63,7 +87,7 @@ impl Dashboard {
         }
         self.belt.configure(s);
         if switch && self.store.is_some() {
-            self.reset(0)
+            self.session.switch(&mut self.belt)
         }
         self.close(cx);
         Ok(())
@@ -151,5 +175,45 @@ impl Dashboard {
                     ),
             )
             .child(div().truncate().child(self.belt.status.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Dashboard;
+    use gpui::TestAppContext;
+    #[gpui::test]
+    fn settings_and_thread_layout(cx: &mut TestAppContext) {
+        cx.update(gpui::init);
+        let (view, cx) = cx.add_window_view(|_, cx| Dashboard::new(true, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let before = cx.debug_bounds("thread-list").unwrap();
+        view.update(cx, |app, cx| {
+            app.details = vec!["Long title ".repeat(50); 20];
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(cx.debug_bounds("thread-list").unwrap(), before);
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| {
+                app.belt.receive(&crate::fitshow::frame(&[81, 4]));
+                app.open_settings(window, cx);
+                let e = app.editor.as_ref().unwrap();
+                e.name
+                    .update(cx, |field, cx| field.set_value("FS-Typed", window, cx));
+                app.seen.insert("FS-Other".into());
+                assert_eq!(e.name.read(cx).value().as_ref(), "FS-Typed");
+                app.close(cx);
+                assert_eq!(app.belt.settings.device, "FS-Demo");
+                app.open_settings(window, cx);
+                app.editor
+                    .as_ref()
+                    .unwrap()
+                    .fast
+                    .update(cx, |field, cx| field.set_value("4.8", window, cx));
+                app.save(cx).unwrap();
+                assert_eq!(app.belt.target(), 4.8);
+            })
+        });
     }
 }

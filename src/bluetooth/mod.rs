@@ -1,5 +1,6 @@
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod session;
 #[cfg(any(test, target_os = "linux"))]
 mod wsl;
 

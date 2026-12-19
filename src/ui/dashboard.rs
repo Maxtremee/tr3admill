@@ -73,6 +73,7 @@ impl Render for Dashboard {
                         )
                         .child(
                             div()
+                                .debug_selector(|| "thread-list".into())
                                 .id("threads")
                                 .flex_1()
                                 .min_h_0()
@@ -91,6 +92,7 @@ impl Render for Dashboard {
             .h(px(58.))
             .large()
             .label(if moving { "Stop" } else { "Start" })
+            .tooltip(if moving { b.status.clone() } else { goal })
             .disabled(!b.enabled())
             .on_click(cx.listener(|app, _, _, cx| {
                 if app.store.is_none() {

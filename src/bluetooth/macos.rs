@@ -85,6 +85,21 @@ pub async fn run(name: &str) -> Result<()> {
     Ok(())
 }
 type Events = std::pin::Pin<Box<dyn futures::Stream<Item = CentralEvent> + Send>>;
+// btleplug 0.11 joins a different cached peripheral name and advertisement.
+// Qt saved the advertisement, which is also the name we offer in Settings.
+fn advertised_name(raw: &str) -> &str {
+    raw.strip_suffix(']')
+        .and_then(|v| v.split_once(" ["))
+        .map(|(_, v)| v)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(raw)
+}
+#[test]
+fn legacy_device_name() {
+    assert_eq!(advertised_name("Cached [FS-A]"), "FS-A");
+    assert_ne!(advertised_name("Cached [FS-A2]"), "FS-A");
+    assert_eq!(advertised_name("FS-B"), "FS-B");
+}
 async fn scan(name: &str) -> Result<Option<(Peripheral, Events)>> {
     println!("state scanning");
     let adapter = Manager::new()
@@ -112,7 +127,8 @@ async fn scan(name: &str) -> Result<Option<(Peripheral, Events)>> {
                 else {
                     continue;
                 };
-                if seen.insert(local.clone()) {
+                let local = advertised_name(&local);
+                if seen.insert(local.to_owned()) {
                     println!("seen {local} ({} dBm, BLE)", props.rssi.unwrap_or_default())
                 }
                 if local == name {

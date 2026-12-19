@@ -157,7 +157,7 @@ impl Render for Dashboard {
             .child(if moving {
                 action.danger()
             } else {
-                action.primary()
+                action.success()
             })
     }
 }

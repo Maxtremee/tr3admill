@@ -12,17 +12,6 @@ fn init_ui(cx: &mut App) {
 
     gpui::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
-    Theme::update(cx, |theme| {
-        theme.background = rgb(0x0e141e).into();
-        theme.muted = rgb(0x192331).into();
-        theme.muted_foreground = rgb(0xa3b2c6).into();
-        theme.secondary = rgb(0x293649).into();
-        theme.primary = rgb(0x60efc1).into();
-        theme.primary_hover = rgb(0x89ffda).into();
-        theme.primary_active = rgb(0x3bcda2).into();
-        theme.primary_foreground = theme.background;
-        theme.ring = theme.primary;
-    });
 }
 
 fn main() {

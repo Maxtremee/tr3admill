@@ -31,8 +31,12 @@ fn logo(color: Hsla) -> impl IntoElement {
     .size(px(24.))
     .flex_shrink_0()
 }
+const WIDE_AT: f32 = 680.;
+const CONTROLS_WIDTH: f32 = 340.;
+
 impl Render for Dashboard {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let wide = window.viewport_size().width >= px(WIDE_AT);
         let b = &self.belt;
         let moving = b.moving();
         let target = (!moving || b.fast.is_some()).then(|| b.target());
@@ -66,50 +70,47 @@ impl Render for Dashboard {
                     .small()
                     .on_click(cx.listener(|app, _, w, cx| app.open_settings(w, cx))),
             );
-        let content = {
-            div()
-                .v_flex()
-                .items_center()
-                .size_full()
-                .gap_1()
-                .child(dial(b.speed, target, cx))
-                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(
-                    if b.status == crate::bluetooth::session::SEARCHING {
-                        shimmer::ShimmerText::new(b.status.clone())
-                            .id("searching")
-                            .into_any_element()
-                    } else {
-                        b.status.clone().into_any_element()
-                    },
-                ))
-                .child(goal.clone())
-                .child(div().text_color(muted).child(b.stats.clone()))
-                .child(
-                    div()
-                        .mt_2()
-                        .v_flex()
-                        .w_full()
-                        .flex_1()
-                        .min_h_0()
-                        .bg(cx.theme().muted)
-                        .rounded_lg()
-                        .p_3()
-                        .gap_2()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(self.headline.clone()),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| "thread-list".into())
-                                .flex_1()
-                                .min_h_0()
-                                .child(list::List::new(&self.thread_list)),
-                        ),
-                )
-                .into_any_element()
-        };
+        let meter = div()
+            .debug_selector(|| "meter".into())
+            .v_flex()
+            .items_center()
+            .justify_center()
+            .w_full()
+            .gap_1()
+            .child(dial(b.speed, target, cx))
+            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(
+                if b.status == crate::bluetooth::session::SEARCHING {
+                    shimmer::ShimmerText::new(b.status.clone())
+                        .id("searching")
+                        .into_any_element()
+                } else {
+                    b.status.clone().into_any_element()
+                },
+            ))
+            .child(goal.clone())
+            .child(div().text_color(muted).child(b.stats.clone()));
+        let threads = div()
+            .debug_selector(|| "thread-panel".into())
+            .v_flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .bg(cx.theme().muted)
+            .rounded_lg()
+            .p_3()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.headline.clone()),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "thread-list".into())
+                    .flex_1()
+                    .min_h_0()
+                    .child(list::List::new(&self.thread_list)),
+            );
         let action = Button::new("action")
             .w_full()
             .h(px(58.))
@@ -131,15 +132,12 @@ impl Render for Dashboard {
                 }
                 cx.notify();
             }));
-        div()
+        let footer = div()
+            .debug_selector(|| "belt-controls".into())
             .v_flex()
-            .size_full()
-            .gap_3()
-            .p_4()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(header)
-            .child(div().flex_1().min_h_0().overflow_hidden().child(content))
+            .w_full()
+            .flex_shrink_0()
+            .gap_2()
             .children((!self.error.is_empty()).then(|| {
                 div()
                     .max_h(px(48.))
@@ -152,6 +150,73 @@ impl Render for Dashboard {
                 action.danger()
             } else {
                 action.success()
-            })
+            });
+        let body = div().flex_1().min_h_0().gap_3();
+        let body = if wide {
+            body.flex()
+                .flex_row()
+                .gap_4()
+                .child(
+                    div()
+                        .v_flex()
+                        .flex_shrink_0()
+                        .w(px(CONTROLS_WIDTH))
+                        .gap_3()
+                        .child(
+                            div()
+                                .v_flex()
+                                .flex_1()
+                                .min_h_0()
+                                .justify_center()
+                                .child(meter),
+                        )
+                        .child(footer),
+                )
+                .child(threads)
+        } else {
+            body.v_flex().child(meter).child(threads).child(footer)
+        };
+        div()
+            .v_flex()
+            .size_full()
+            .gap_3()
+            .p_4()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(header)
+            .child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CONTROLS_WIDTH, Dashboard};
+    use gpui::{TestAppContext, px, size};
+
+    #[gpui::test]
+    fn dashboard_reflows_on_resize(cx: &mut TestAppContext) {
+        cx.update(crate::init_ui);
+        let (_, cx) = cx.add_window_view(|window, cx| Dashboard::new(true, window, cx));
+        let mut layout = |width| {
+            cx.simulate_resize(size(px(width), px(620.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            ["meter", "thread-panel", "belt-controls"].map(|id| cx.debug_bounds(id).unwrap())
+        };
+        let [meter, threads, controls] = layout(396.);
+        assert!(meter.bottom() <= threads.top());
+        assert!(threads.bottom() <= controls.top());
+        assert!(threads.size.height > px(0.));
+        let [meter, threads, controls] = layout(760.);
+        assert_eq!(meter.size.width, px(CONTROLS_WIDTH));
+        assert_eq!(controls.size.width, meter.size.width);
+        assert!(meter.right() <= threads.left());
+        assert_eq!(controls.bottom(), threads.bottom());
+        let [larger_meter, larger_threads, larger_controls] = layout(1100.);
+        assert_eq!(larger_meter, meter);
+        assert_eq!(larger_controls, controls);
+        assert!(larger_threads.size.width > threads.size.width);
+        let [_, threads, controls] = layout(360.);
+        assert!(threads.bottom() <= controls.top());
     }
 }

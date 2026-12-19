@@ -64,8 +64,8 @@ fn main() {
                 }),
                 ..Default::default()
             };
-            gpui::open_window(options, cx, move |_, cx| {
-                cx.new(|cx| ui::Dashboard::new(demo, cx))
+            gpui::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| ui::Dashboard::new(demo, window, cx))
             })
             .detach_and_log_err(cx);
             cx.activate(true);

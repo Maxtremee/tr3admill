@@ -103,15 +103,9 @@ impl Render for Dashboard {
                         .child(
                             div()
                                 .debug_selector(|| "thread-list".into())
-                                .id("threads")
                                 .flex_1()
                                 .min_h_0()
-                                .overflow_y_scroll()
-                                .children(
-                                    self.details
-                                        .iter()
-                                        .map(|line| div().w_full().child(line.clone())),
-                                ),
+                                .child(list::List::new(&self.thread_list)),
                         ),
                 )
                 .into_any_element()

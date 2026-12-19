@@ -330,12 +330,12 @@ mod tests {
     #[gpui::test]
     fn settings_and_thread_layout(cx: &mut TestAppContext) {
         cx.update(crate::init_ui);
-        let (view, cx) = cx.add_window_view(|_, cx| Dashboard::new(true, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| Dashboard::new(true, window, cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let before = cx.debug_bounds("thread-list").unwrap();
         view.update(cx, |app, cx| {
             app.belt.status = crate::bluetooth::session::SEARCHING.into();
-            app.details = vec!["Long title ".repeat(50); 20];
+            app.set_rows(vec!["Long title ".repeat(50); 20], cx);
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));

@@ -1,0 +1,64 @@
+name: Release binaries
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            asset: tr3admill-macos-arm64.zip
+          - runner: macos-15-intel
+            asset: tr3admill-macos-x86_64.zip
+          - runner: ubuntu-24.04
+            asset: tr3admill-wsl-x86_64.tar.gz
+    runs-on: ${{ matrix.runner }}
+    env:
+      ASSET: ${{ matrix.asset }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdbus-1-dev libfontconfig1-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxkbcommon-x11-dev libvulkan-dev
+
+      - name: Build
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --release --locked
+
+      - name: Package macOS app
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p Tr3admill.app/Contents/MacOS
+          cp Info.plist Tr3admill.app/Contents/
+          cp target/release/tr3admill Tr3admill.app/Contents/MacOS/
+          codesign --force --sign - Tr3admill.app
+          codesign --verify --strict Tr3admill.app
+          ditto -c -k --keepParent Tr3admill.app "$ASSET"
+
+      - name: Package WSL controller
+        if: runner.os == 'Linux'
+        run: |
+          mkdir tr3admill
+          cp target/release/tr3admill bridge.cs LICENSE tr3admill/
+          tar -czf "$ASSET" tr3admill
+
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" "$ASSET" --clobber

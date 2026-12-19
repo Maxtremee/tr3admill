@@ -13,6 +13,9 @@ Tr3admill uses Rust and [GPUI Kit](https://gpui-kit.com/component/).
 
 - macOS with T3 Code installed, or Windows with WSL2, WSLg and T3 Code installed in WSL
 - Bluetooth and a treadmill that speaks the FitShow protocol (names usually start with `FS-`)
+
+Building from source also requires
+
 - Stable Rust and Cargo (install with [rustup](https://rustup.rs/))
 - macOS Command Line Tools, or a WSL2 Linux build environment with X11, Vulkan and font support
 
@@ -20,6 +23,20 @@ Open T3 Code once so it creates its CLI launcher in `~/.t3/bin`. On macOS, the R
 uses CoreBluetooth. Under WSL, Windows PowerShell compiles and runs `bridge.cs` on demand.
 
 ## Setup
+
+### Download a release
+
+Publishing a [GitHub release](https://github.com/Maxtremee/tr3admill/releases) starts
+the builds. The archives appear under **Assets** as each build finishes.
+
+- **macOS** — Download the ARM64 zip for Apple Silicon or x86_64 for Intel.
+  Extract and open `Tr3admill.app`. The app is ad-hoc signed and unnotarized,
+  so macOS may block it on first launch.
+- **WSL2** — Extract the x86_64 tarball inside WSL (built on Ubuntu 24.04).
+  Run `cd tr3admill`, then `./tr3admill --demo` or `./tr3admill` for live control.
+  Keep `bridge.cs` in that working directory.
+
+### Build from source
 
 Run from the checkout. The first build downloads and compiles dependencies.
 
@@ -31,6 +48,8 @@ Run from the checkout. The first build downloads and compiles dependencies.
 On macOS the launcher builds an ad-hoc signed app in `target/`. Under WSL run the launcher
 from the Linux shell with Windows interoperability enabled. WSLg needs working graphics
 acceleration or a compatible Vulkan software renderer.
+
+### First launch
 
 On first live launch, the controller imports the Qt device, slow and fast preferences from
 `~/Library/Preferences/com.tr3admill.tr3admill.plist` on macOS or

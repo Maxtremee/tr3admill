@@ -45,7 +45,7 @@ On macOS, allow Bluetooth access when prompted. If scanning fails, check **Syste
 Privacy & Security → Bluetooth** for the app you launched the controller from.
 
 On the first run, open **Settings**, press **Scan** with the treadmill awake, and pick it from the
-list (or type its name). The choice is remembered. Close the treadmill's phone app first: the
+list. The choice is remembered. Close the treadmill's phone app first: the
 treadmill accepts one connection at a time.
 
 ## How it works

@@ -2,7 +2,7 @@ use super::*;
 use gpui::component::{
     button::*,
     combobox::{Combobox, ComboboxState},
-    input::{Input, InputEvent, InputState, NumberInput},
+    input::{InputEvent, InputState, NumberInput},
     searchable_list::SearchableVec,
     *,
 };
@@ -11,8 +11,6 @@ struct Editor {
     parent: WeakEntity<Dashboard>,
     devices: Entity<ComboboxState<SearchableVec<String>>>,
     seen_count: usize,
-    manual: bool,
-    name: Entity<InputState>,
     slow: Entity<InputState>,
     fast: Entity<InputState>,
     error: String,
@@ -82,11 +80,6 @@ impl Editor {
         devices.update(cx, |state, cx| {
             state.set_selected_values(std::slice::from_ref(&s.device), w, cx)
         });
-        let name = cx.new(|cx| {
-            InputState::new(w, cx)
-                .default_value(s.device.clone())
-                .placeholder("Treadmill name")
-        });
         cx.observe_in(&parent, w, |editor, app, w, cx| {
             let app = app.read(cx);
             if editor.seen_count != app.seen.len() {
@@ -146,8 +139,6 @@ impl Editor {
             parent: parent.downgrade(),
             devices,
             seen_count,
-            manual: false,
-            name,
             slow,
             fast,
             error: String::new(),
@@ -155,11 +146,7 @@ impl Editor {
         }
     }
     fn device(&self, cx: &App) -> String {
-        if self.manual {
-            self.name.read(cx).value().trim().to_owned()
-        } else {
-            self.devices.read(cx).selected_value().unwrap_or_default()
-        }
+        self.devices.read(cx).selected_value().unwrap_or_default()
     }
     fn save(&self, cx: &mut Context<Self>) -> anyhow::Result<()> {
         let speed = |field: &Entity<InputState>| -> anyhow::Result<f64> {
@@ -191,20 +178,12 @@ impl Render for Editor {
         } else {
             &self.error
         };
-        let device = if self.manual {
-            Input::new(&self.name)
-                .disabled(locked)
-                .accessibility_id("Treadmill name")
-                .into_any_element()
-        } else {
-            Combobox::new(&self.devices)
-                .placeholder("Choose a treadmill")
-                .search_placeholder("Filter devices")
-                .cleanable(true)
-                .disabled(locked)
-                .menu_max_h(px(150.))
-                .into_any_element()
-        };
+        let device = Combobox::new(&self.devices)
+            .placeholder("Choose a treadmill")
+            .search_placeholder("Filter devices")
+            .cleanable(true)
+            .disabled(locked)
+            .menu_max_h(px(150.));
         div()
             .v_flex()
             .size_full()
@@ -212,33 +191,7 @@ impl Render for Editor {
             .gap_3()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(
-                div()
-                    .h_flex()
-                    .justify_between()
-                    .child("Bluetooth treadmill")
-                    .child(
-                        Button::new("manual")
-                            .small()
-                            .ghost()
-                            .label(if self.manual {
-                                "Choose from list"
-                            } else {
-                                "Enter manually"
-                            })
-                            .disabled(locked)
-                            .on_click(cx.listener(|editor, _, w, cx| {
-                                if !editor.manual {
-                                    let value = editor.device(cx);
-                                    editor
-                                        .name
-                                        .update(cx, |input, cx| input.set_value(value, w, cx));
-                                }
-                                editor.manual = !editor.manual;
-                                cx.notify()
-                            })),
-                    ),
-            )
+            .child("Bluetooth treadmill")
             .child(
                 div()
                     .h_flex()
@@ -345,21 +298,24 @@ mod tests {
             app.belt.receive(&crate::fitshow::frame(&[81, 4]));
             cx.notify()
         });
-        cx.update(|w, cx| {
+        let edit = cx.update(|w, cx| {
             use gpui::AppContext;
             let edit = cx.new(|cx| super::Editor::new(view.clone(), w, cx));
-            edit.update(cx, |e, cx| {
-                assert_eq!(e.device(cx), "FS-Demo");
-                e.manual = true;
-                e.name
-                    .update(cx, |field, cx| field.set_value("FS-Typed", w, cx));
-            });
-            view.update(cx, |app, cx| {
-                app.seen.insert("FS-Other".into());
-                cx.notify()
-            });
-            assert_eq!(edit.read(cx).device(cx), "FS-Typed");
+            assert_eq!(edit.read(cx).device(cx), "FS-Demo");
+            edit
         });
+        view.update(cx, |app, cx| {
+            app.seen.insert("FS-Other".into());
+            cx.notify()
+        });
+        cx.update(|w, cx| {
+            assert_eq!(edit.read(cx).device(cx), "FS-Demo");
+            edit.read(cx).devices.clone().update(cx, |devices, cx| {
+                devices.set_selected_values(&["FS-Other".into()], w, cx);
+            });
+            assert_eq!(edit.read(cx).device(cx), "FS-Other");
+        });
+        drop(edit);
         assert_eq!(
             view.read_with(cx, |app, _| app.belt.settings.device.clone()),
             "FS-Demo"

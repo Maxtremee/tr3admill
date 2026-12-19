@@ -3,7 +3,7 @@
 A walking-pad controller that sets the belt speed from your T3 Code threads:
 it slows down when a thread is finished or waiting for you, and speeds up when every thread is busy.
 
-![Tr3admill running](screenshot.png)
+Tr3admill uses Rust and [GPUI Kit](https://gpui-kit.com/component/).
 
 > **Safety.** This program changes the speed of a moving belt on its own. Keep the safety key
 > attached, keep the treadmill's own stop within reach, and use it at your own risk. It comes with
@@ -13,18 +13,33 @@ it slows down when a thread is finished or waiting for you, and speeds up when e
 
 - macOS with T3 Code installed, or Windows with WSL2, WSLg and T3 Code installed in WSL
 - Bluetooth and a treadmill that speaks the FitShow protocol (names usually start with `FS-`)
-- Python 3.10 or newer
+- Stable Rust and Cargo (install with [rustup](https://rustup.rs/))
+- macOS Command Line Tools, or a WSL2 Linux build environment with X11, Vulkan and font support
 
-On macOS, open T3 Code once so it creates its CLI launcher in `~/.t3/bin`. The app uses Bleak
-with CoreBluetooth. On Windows, PowerShell compiles and runs `bridge.cs` on demand.
+Open T3 Code once so it creates its CLI launcher in `~/.t3/bin`. On macOS, the Rust helper
+uses CoreBluetooth. Under WSL, Windows PowerShell compiles and runs `bridge.cs` on demand.
 
 ## Setup
 
+Run from the checkout. The first build downloads and compiles dependencies.
+
 ```sh
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-./run.sh
+./run.sh --demo  # simulated belt and threads, no Bluetooth or saved preferences
+./run.sh         # live controller
 ```
+
+On macOS the launcher builds an ad-hoc signed app in `target/`. Under WSL run the launcher
+from the Linux shell with Windows interoperability enabled. WSLg needs working graphics
+acceleration or a compatible Vulkan software renderer.
+
+On first live launch, the controller imports the Qt device, slow and fast preferences from
+`~/Library/Preferences/com.tr3admill.tr3admill.plist` on macOS or
+`~/.config/tr3admill/tr3admill.conf` under WSL. It leaves them intact. Subsequent launches
+use `~/.config/tr3admill/settings.toml`. A configured absolute `XDG_CONFIG_HOME` replaces
+`~/.config`. Changes in the Rust and Python apps are independent.
+
+The previous controller is available via `./run-python.sh` with its existing Python virtual
+environment until hardware validation is complete. Never run both controllers at once.
 
 On macOS, allow Bluetooth access when prompted. If scanning fails, check **System Settings →
 Privacy & Security → Bluetooth** for the app you launched the controller from.
@@ -48,21 +63,21 @@ a belt you have started.
 
 ## Limits
 
-- Speeds are limited to 1.0–6.0 km/h, the range of the treadmill this was built on. For another
-  model, change `MIN_KMH` and `MAX_KMH` in `treadmill.py`.
-- Some FitShow units take speed in mph whatever the display says. If the belt runs about 1.6 times
-  too fast, set `SPEED_SCALE` in `treadmill.py` as its comment describes.
-- Tested on one treadmill under WSL. The macOS backend still needs a physical treadmill test.
+- Speeds are limited to 1.0–6.0 km/h. The calibration constant `SCALE` in
+  `src/fitshow.rs` defaults to 1.0 for devices using km/h.
+- The Rust migration still needs a WSLg runtime check and supervised physical belt tests
+  on both platforms. Keep the hardware stop available. Closing the app does not stop the belt.
 
 ## Tests
 
 ```sh
-.venv/bin/python -m unittest test_ui test_bridge
-.venv/bin/python treadmill.py --test
-python3 t3status.py --test
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
 ```
 
-None of them touch Bluetooth or T3 Code.
+The default tests use fixtures without Bluetooth or T3 Code. Before removing the Python fallback,
+verify both platforms with the demo, then check device discovery, connection loss, countdown,
+manual Stop, speed changes, session totals and reconnect with a supervised treadmill.
 
 ## Credits
 

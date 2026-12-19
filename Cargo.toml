@@ -1,0 +1,29 @@
+[package]
+name = "tr3admill"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+gpui-kit = "=1.0.0"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+toml = "0.9"
+plist = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "time", "sync"] }
+hex = "0.4"
+[target.'cfg(target_os = "macos")'.dependencies]
+btleplug = "0.11"
+futures = "0.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+base64 = "0.22"
+
+[dev-dependencies]
+base64 = "0.22"
+
+[profile.dev]
+debug = 0

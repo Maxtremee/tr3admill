@@ -1,7 +1,7 @@
-// Bluetooth bridge. WSL has no Bluetooth, so treadmill.py runs this through the
+// Bluetooth bridge. WSL has no Bluetooth, so the controller runs this through the
 // PowerShell that ships with Windows (compiled on the fly, nothing installed).
 // stdout: "state <text>", "seen <name>", "rx <hex>"    stdin: "tx <hex>"
-// Exits when the link drops or stdin closes; treadmill.py starts it again.
+// Exits when the link drops or stdin closes; the controller starts it again.
 // With an empty name it only scans: prints what it sees for a few seconds, then exits.
 // Kept to C# 5: that is all Windows PowerShell's compiler understands.
 using System;
@@ -43,7 +43,7 @@ public static class Bridge
         watcher.Received += (w, e) =>
         {
             var local = e.Advertisement.LocalName;
-            if (local == "") return;
+            if (string.IsNullOrEmpty(local) || local.Any(char.IsControl)) return;
             lock (seen) { if (seen.Add(local)) Console.WriteLine("seen " + local + " (" + e.RawSignalStrengthInDBm + " dBm, " + e.AdvertisementType + ")"); }
             if (local == name) { address = e.BluetoothAddress; addressType = e.BluetoothAddressType; found.Set(); }
         };

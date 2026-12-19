@@ -329,7 +329,7 @@ mod tests {
     use gpui::TestAppContext;
     #[gpui::test]
     fn settings_and_thread_layout(cx: &mut TestAppContext) {
-        cx.update(gpui::init);
+        cx.update(crate::init_ui);
         let (view, cx) = cx.add_window_view(|_, cx| Dashboard::new(true, cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let before = cx.debug_bounds("thread-list").unwrap();

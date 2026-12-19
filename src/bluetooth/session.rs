@@ -5,6 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub const SEARCHING: &str = "Searching for treadmill…";
+
 pub struct Session {
     link: Option<Link>,
     reconnect: Instant,
@@ -43,7 +45,7 @@ impl Session {
         let mut dirty = false;
         if self.link.is_none() && now >= self.reconnect && !belt.settings.device.is_empty() {
             self.link = Some(Link::start(belt.settings.device.clone()));
-            belt.status = "Searching for treadmill…".into();
+            belt.status = SEARCHING.into();
             dirty = true
         }
         while let Some(event) = self.link.as_mut().and_then(|l| l.events.try_recv().ok()) {
@@ -59,7 +61,7 @@ impl Session {
                             self.last_packet = now;
                             "Connected · Waiting for belt status…".into()
                         }
-                        "scanning" => "Searching for treadmill…".into(),
+                        "scanning" => SEARCHING.into(),
                         "not found" => {
                             "Wake the treadmill and close the phone app. Retrying…".into()
                         }

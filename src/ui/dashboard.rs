@@ -3,6 +3,34 @@ use gpui::{
     component::{button::*, *},
     *,
 };
+fn logo(color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            for (x, y) in [(2., 14.), (9., 9.), (16., 4.)] {
+                let from = bounds.origin + point(px(x), px(20.));
+                let to = bounds.origin + point(px(x + 5.), px(y));
+                let mut line = PathBuilder::stroke(px(4.));
+                line.move_to(from);
+                line.line_to(to);
+                if let Ok(path) = line.build() {
+                    window.paint_path(path, color)
+                }
+                for end in [from, to] {
+                    window.paint_quad(
+                        fill(
+                            Bounds::new(end - point(px(2.), px(2.)), size(px(4.), px(4.))),
+                            color,
+                        )
+                        .corner_radii(px(2.)),
+                    );
+                }
+            }
+        },
+    )
+    .size(px(24.))
+    .flex_shrink_0()
+}
 impl Render for Dashboard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let b = &self.belt;
@@ -16,6 +44,7 @@ impl Render for Dashboard {
             .h_flex()
             .w_full()
             .gap_2()
+            .child(logo(cx.theme().primary))
             .child(
                 div()
                     .text_xl()
@@ -35,24 +64,24 @@ impl Render for Dashboard {
                 Button::new("settings")
                     .label("Settings")
                     .small()
-                    .disabled(self.editor.is_some())
                     .on_click(cx.listener(|app, _, w, cx| app.open_settings(w, cx))),
             );
-        let content = if self.editor.is_some() {
-            self.form(cx).into_any_element()
-        } else {
+        let content = {
             div()
                 .v_flex()
                 .items_center()
                 .size_full()
                 .gap_1()
                 .child(dial(b.speed, target, cx))
-                .child(
-                    div()
-                        .text_lg()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(b.status.clone()),
-                )
+                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(
+                    if b.status == crate::bluetooth::session::SEARCHING {
+                        shimmer::ShimmerText::new(b.status.clone())
+                            .id("searching")
+                            .into_any_element()
+                    } else {
+                        b.status.clone().into_any_element()
+                    },
+                ))
                 .child(goal.clone())
                 .child(div().text_color(muted).child(b.stats.clone()))
                 .child(

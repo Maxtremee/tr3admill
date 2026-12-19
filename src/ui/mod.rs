@@ -17,10 +17,11 @@ use tokio::sync::mpsc;
 pub struct Dashboard {
     belt: Controller,
     store: Option<Store>,
-    editor: Option<settings::Editor>,
+    editor: Option<AnyWindowHandle>,
     seen: BTreeSet<String>,
     session: Session,
     scanner: Option<Link>,
+    scan_error: String,
     threads: mpsc::UnboundedReceiver<anyhow::Result<t3::Summary>>,
     headline: String,
     details: Vec<String>,
@@ -96,6 +97,7 @@ impl Dashboard {
             seen: BTreeSet::new(),
             session: Session::new(),
             scanner: None,
+            scan_error: String::new(),
             editor: None,
         }
     }
@@ -137,11 +139,11 @@ impl Dashboard {
                 Event::Seen(name) => {
                     self.seen.insert(name);
                 }
-                Event::Status(s) if s.starts_with("error") => self.error = s,
+                Event::Status(s) if s.starts_with("error") => self.scan_error = s,
                 Event::End(e) => {
                     self.scanner = None;
                     if !e.is_empty() {
-                        self.error = e
+                        self.scan_error = e
                     }
                 }
                 _ => {}

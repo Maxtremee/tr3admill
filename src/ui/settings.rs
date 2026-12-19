@@ -1,23 +1,115 @@
 use super::*;
 use gpui::component::{
     button::*,
+    combobox::{Combobox, ComboboxState},
     input::{Input, InputEvent, InputState, NumberInput},
+    searchable_list::SearchableVec,
     *,
 };
-pub(super) struct Editor {
+
+struct Editor {
+    parent: WeakEntity<Dashboard>,
+    devices: Entity<ComboboxState<SearchableVec<String>>>,
+    seen_count: usize,
+    manual: bool,
     name: Entity<InputState>,
-    _bounds: Vec<Subscription>,
     slow: Entity<InputState>,
     fast: Entity<InputState>,
+    error: String,
+    _bounds: Vec<Subscription>,
 }
 impl Dashboard {
-    pub(super) fn open_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let s = &self.belt.settings;
+    pub(super) fn open_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(handle) = self.editor
+            && handle.update(cx, |_, w, _| w.activate_window()).is_ok()
+        {
+            return;
+        }
+        let parent = cx.entity();
+        let size = size(px(410.), px(330.));
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
+            window_min_size: Some(size),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Tr3admill Settings".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        cx.spawn(async move |_, cx| {
+            let task = cx.update(|cx| {
+                gpui::open_window(options, cx, move |w, cx| {
+                    cx.new(|cx| Editor::new(parent, w, cx))
+                })
+            });
+            task.await.map(|_| ())
+        })
+        .detach_and_log_err(cx);
+    }
+    fn device_list(&self) -> SearchableVec<String> {
+        let mut names = self.seen.clone();
+        if !self.belt.settings.device.is_empty() {
+            names.insert(self.belt.settings.device.clone());
+        }
+        SearchableVec::new(names.into_iter().collect::<Vec<_>>())
+    }
+    fn save(&mut self, s: Settings, cx: &mut Context<Self>) -> anyhow::Result<()> {
+        let switch = s.device != self.belt.settings.device;
+        anyhow::ensure!(
+            !switch || !self.belt.moving(),
+            "Stop the belt before switching treadmill"
+        );
+        if let Some(store) = &self.store {
+            store.save(&s)?
+        }
+        self.belt.configure(s);
+        if switch && self.store.is_some() {
+            self.session.switch(&mut self.belt)
+        }
+        self.error.clear();
+        cx.notify();
+        Ok(())
+    }
+}
+impl Editor {
+    fn new(parent: Entity<Dashboard>, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        parent.update(cx, |app, _| app.editor = Some(w.window_handle()));
+        let app = parent.read(cx);
+        let seen_count = app.seen.len();
+        let s = app.belt.settings.clone();
+        let list = app.device_list();
+        let devices = cx.new(|cx| ComboboxState::new(list, vec![], w, cx).searchable(true));
+        devices.update(cx, |state, cx| {
+            state.set_selected_values(std::slice::from_ref(&s.device), w, cx)
+        });
         let name = cx.new(|cx| {
             InputState::new(w, cx)
                 .default_value(s.device.clone())
                 .placeholder("Treadmill name")
         });
+        cx.observe_in(&parent, w, |editor, app, w, cx| {
+            let app = app.read(cx);
+            if editor.seen_count != app.seen.len() {
+                editor.seen_count = app.seen.len();
+                let list = app.device_list();
+                editor
+                    .devices
+                    .update(cx, |state, cx| state.set_items(list, w, cx));
+            }
+            cx.notify()
+        })
+        .detach();
+        cx.observe_release_in(&parent, w, |_, _, w, _| w.remove_window())
+            .detach();
+        cx.on_release(|editor, cx| {
+            let _ = editor.parent.update(cx, |app, cx| {
+                app.scanner = None;
+                app.scan_error.clear();
+                app.editor = None;
+                cx.notify();
+            });
+        })
+        .detach();
         let mut speed = |v: f64, min: f64, max: f64| {
             cx.new(|cx| {
                 InputState::new(w, cx)
@@ -49,22 +141,27 @@ impl Dashboard {
                 }),
             );
         }
-        self.editor = Some(Editor {
+
+        Self {
+            parent: parent.downgrade(),
+            devices,
+            seen_count,
+            manual: false,
             name,
             slow,
             fast,
+            error: String::new(),
             _bounds: bounds,
-        });
-        cx.notify()
+        }
     }
-    fn close(&mut self, cx: &mut Context<Self>) {
-        self.scanner = None;
-        self.editor = None;
-        self.error.clear();
-        cx.notify()
+    fn device(&self, cx: &App) -> String {
+        if self.manual {
+            self.name.read(cx).value().trim().to_owned()
+        } else {
+            self.devices.read(cx).selected_value().unwrap_or_default()
+        }
     }
-    fn save(&mut self, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let edit = self.editor.as_ref().unwrap();
+    fn save(&self, cx: &mut Context<Self>) -> anyhow::Result<()> {
         let speed = |field: &Entity<InputState>| -> anyhow::Result<f64> {
             let n = field.read(cx).value().trim().parse::<f64>()?;
             anyhow::ensure!(n.is_finite(), "Invalid speed");
@@ -72,112 +169,160 @@ impl Dashboard {
         };
         let s = Settings {
             version: 1,
-            device: edit.name.read(cx).value().trim().to_string(),
-            slow: speed(&edit.slow)?,
-            fast: speed(&edit.fast)?,
+            device: self.device(cx),
+            slow: speed(&self.slow)?,
+            fast: speed(&self.fast)?,
         };
         anyhow::ensure!(s.slow <= s.fast, "Slow speed cannot exceed fast speed");
-        let switch = s.device != self.belt.settings.device;
-        anyhow::ensure!(
-            !switch || !self.belt.moving(),
-            "Stop the belt before switching treadmill"
-        );
-        if let Some(store) = &self.store {
-            store.save(&s)?
-        }
-        self.belt.configure(s);
-        if switch && self.store.is_some() {
-            self.session.switch(&mut self.belt)
-        }
-        self.close(cx);
-        Ok(())
+
+        self.parent.update(cx, |app, cx| app.save(s, cx))?
     }
-    pub(super) fn form(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let e = self.editor.as_ref().unwrap();
-        let locked = self.belt.moving();
-        let scanning = self.scanner.is_some();
+}
+impl Render for Editor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(parent) = self.parent.upgrade() else {
+            return div();
+        };
+        let app = parent.read(cx);
+        let locked = app.belt.moving();
+        let scanning = app.scanner.is_some();
+        let error = if self.error.is_empty() {
+            &app.scan_error
+        } else {
+            &self.error
+        };
+        let device = if self.manual {
+            Input::new(&self.name)
+                .disabled(locked)
+                .accessibility_id("Treadmill name")
+                .into_any_element()
+        } else {
+            Combobox::new(&self.devices)
+                .placeholder("Choose a treadmill")
+                .search_placeholder("Filter devices")
+                .cleanable(true)
+                .disabled(locked)
+                .menu_max_h(px(150.))
+                .into_any_element()
+        };
         div()
             .v_flex()
             .size_full()
-            .gap_2()
-            .child(div().text_lg().child("Treadmill"))
+            .p_5()
+            .gap_3()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
             .child(
                 div()
                     .h_flex()
-                    .gap_2()
+                    .justify_between()
+                    .child("Bluetooth treadmill")
                     .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&e.name)
-                                .disabled(locked)
-                                .accessibility_id("Treadmill name"),
-                        ),
-                    )
-                    .child(
-                        Button::new("scan")
-                            .label(if scanning { "Scanning…" } else { "Scan" })
-                            .disabled(locked || scanning)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.error.clear();
-                                if app.store.is_some() {
-                                    app.scanner = Some(Link::start(String::new()))
-                                } else {
-                                    app.seen.insert("FS-Demo".into());
+                        Button::new("manual")
+                            .small()
+                            .ghost()
+                            .label(if self.manual {
+                                "Choose from list"
+                            } else {
+                                "Enter manually"
+                            })
+                            .disabled(locked)
+                            .on_click(cx.listener(|editor, _, w, cx| {
+                                if !editor.manual {
+                                    let value = editor.device(cx);
+                                    editor
+                                        .name
+                                        .update(cx, |input, cx| input.set_value(value, w, cx));
                                 }
+                                editor.manual = !editor.manual;
                                 cx.notify()
                             })),
                     ),
             )
             .child(
                 div()
-                    .id("devices")
+                    .h_flex()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(device))
+                    .child(
+                        Button::new("scan")
+                            .label(if scanning { "Scanning…" } else { "Scan" })
+                            .disabled(scanning || locked)
+                            .on_click(cx.listener(|editor, _, _, cx| {
+                                editor.error.clear();
+                                let _ = editor.parent.update(cx, |app, cx| {
+                                    app.scan_error.clear();
+                                    if app.store.is_some() {
+                                        app.scanner = Some(Link::start(String::new()))
+                                    } else {
+                                        app.seen.insert("FS-Demo".into());
+                                    }
+                                    cx.notify()
+                                });
+                            })),
+                    ),
+            )
+            .child(div().h_flex().gap_3().children(
+                [("Slow", &self.slow), ("Fast", &self.fast)].map(|(label, input)| {
+                    div()
+                        .v_flex()
+                        .gap_2()
+                        .flex_1()
+                        .min_w_0()
+                        .child(format!("{label} · km/h"))
+                        .child(
+                            NumberInput::new(input)
+                                .w_full()
+                                .h(px(36.))
+                                .accessibility_label(format!("{label} speed in km/h")),
+                        )
+                }),
+            ))
+            .child(
+                div()
                     .flex_1()
                     .min_h_0()
+                    .id("message")
                     .overflow_y_scroll()
-                    .children(self.seen.iter().enumerate().map(|(i, name)| {
-                        let name = name.clone();
-                        div().child(
-                            Button::new(("device", i))
-                                .ghost()
-                                .label(name.clone())
-                                .disabled(locked)
-                                .on_click(cx.listener(move |app, _, w, cx| {
-                                    app.editor.as_ref().unwrap().name.update(cx, |field, cx| {
-                                        field.set_value(name.clone(), w, cx)
-                                    })
-                                })),
-                        )
-                    })),
+                    .text_sm()
+                    .text_color(if error.is_empty() {
+                        cx.theme().muted_foreground
+                    } else {
+                        cx.theme().danger
+                    })
+                    .child(if !error.is_empty() {
+                        error.clone()
+                    } else if locked {
+                        "Stop the belt to change the treadmill.".into()
+                    } else {
+                        "Speed range 1.0–6.0 km/h".into()
+                    }),
             )
-            .child("Slow speed · km/h")
-            .child(NumberInput::new(&e.slow).accessibility_label("Slow speed in km/h"))
-            .child("Fast speed · km/h")
-            .child(NumberInput::new(&e.fast).accessibility_label("Fast speed in km/h"))
             .child(
                 div()
                     .h_flex()
-                    .gap_2()
                     .justify_end()
+                    .gap_2()
                     .child(
                         Button::new("cancel")
                             .label("Cancel")
-                            .on_click(cx.listener(|app, _, _, cx| app.close(cx))),
+                            .on_click(|_, w, _| w.remove_window()),
                     )
                     .child(
                         Button::new("save")
                             .primary()
                             .label("Save")
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                if let Err(e) = app.save(cx) {
-                                    app.error = e.to_string();
+                            .on_click(cx.listener(|editor, _, w, cx| match editor.save(cx) {
+                                Ok(()) => w.remove_window(),
+                                Err(e) => {
+                                    editor.error = e.to_string();
                                     cx.notify()
                                 }
                             })),
                     ),
             )
-            .child(div().truncate().child(self.belt.status.clone()))
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::Dashboard;
@@ -189,31 +334,44 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let before = cx.debug_bounds("thread-list").unwrap();
         view.update(cx, |app, cx| {
+            app.belt.status = crate::bluetooth::session::SEARCHING.into();
             app.details = vec!["Long title ".repeat(50); 20];
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(cx.debug_bounds("thread-list").unwrap(), before);
-        cx.update(|window, cx| {
-            view.update(cx, |app, cx| {
-                app.belt.receive(&crate::fitshow::frame(&[81, 4]));
-                app.open_settings(window, cx);
-                let e = app.editor.as_ref().unwrap();
-                e.name
-                    .update(cx, |field, cx| field.set_value("FS-Typed", window, cx));
-                app.seen.insert("FS-Other".into());
-                assert_eq!(e.name.read(cx).value().as_ref(), "FS-Typed");
-                app.close(cx);
-                assert_eq!(app.belt.settings.device, "FS-Demo");
-                app.open_settings(window, cx);
-                app.editor
-                    .as_ref()
-                    .unwrap()
-                    .fast
-                    .update(cx, |field, cx| field.set_value("4.8", window, cx));
-                app.save(cx).unwrap();
-                assert_eq!(app.belt.target(), 4.8);
-            })
+
+        view.update(cx, |app, cx| {
+            app.belt.receive(&crate::fitshow::frame(&[81, 4]));
+            cx.notify()
         });
+        cx.update(|w, cx| {
+            use gpui::AppContext;
+            let edit = cx.new(|cx| super::Editor::new(view.clone(), w, cx));
+            edit.update(cx, |e, cx| {
+                assert_eq!(e.device(cx), "FS-Demo");
+                e.manual = true;
+                e.name
+                    .update(cx, |field, cx| field.set_value("FS-Typed", w, cx));
+            });
+            view.update(cx, |app, cx| {
+                app.seen.insert("FS-Other".into());
+                cx.notify()
+            });
+            assert_eq!(edit.read(cx).device(cx), "FS-Typed");
+        });
+        assert_eq!(
+            view.read_with(cx, |app, _| app.belt.settings.device.clone()),
+            "FS-Demo"
+        );
+        cx.update(|w, cx| {
+            use gpui::AppContext;
+            let edit = cx.new(|cx| super::Editor::new(view.clone(), w, cx));
+            edit.update(cx, |e, cx| {
+                e.fast.update(cx, |field, cx| field.set_value("4.8", w, cx));
+                e.save(cx).unwrap();
+            });
+        });
+        assert_eq!(view.read_with(cx, |app, _| app.belt.target()), 4.8);
     }
 }
